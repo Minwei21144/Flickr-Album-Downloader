@@ -26,6 +26,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -36,6 +37,7 @@ from app_metadata import (
     APP_USER_AGENT,
     APP_VERSION,
 )
+from desktop_display import configure_display, enable_windows_dpi, install_windows_icons
 from update_checker import UpdateCheckResult, check_for_update
 
 _TCL_DLL_REF = None
@@ -98,8 +100,11 @@ HTTP_MAX_RETRIES = 12
 HTTP_MAX_RETRY_DELAY = 600
 HTML_REQUEST_INTERVAL = 0.7
 API_REQUEST_INTERVAL = 0.8
-IMAGE_REQUEST_INTERVAL = 6.0
-MIN_IMAGE_REQUEST_INTERVAL = 0.25
+IMAGE_REQUEST_INTERVAL = 1.0
+# Keep the previous maximum aggregate start rate (6 seconds / 16 workers).
+MIN_IMAGE_REQUEST_INTERVAL = 0.375
+RATE_LIMIT_RECOVERY_INTERVAL = 6.0
+RATE_LIMIT_RECOVERY_WINDOW = 60.0
 MAX_DOWNLOAD_WORKERS = 16
 RATE_LIMIT_NOTICE = (
     "Flickr 回傳 HTTP 429，表示這個網路出口的下載請求被暫時限流。"
@@ -138,9 +143,19 @@ def app_asset_path(filename: str) -> Path:
 def set_window_icon(root: tk.Tk) -> None:
     icon_ico = app_asset_path("icon.ico")
     icon_png = app_asset_path("icon.png")
+    if sys.platform == "darwin" and getattr(sys, "frozen", False):
+        return  # Keep the bundle's native multi-resolution Dock icon.
     try:
         if sys.platform == "win32" and icon_ico.exists():
             root.iconbitmap(default=str(icon_ico))
+            install_windows_icons(root, icon_ico)
+            return
+        if sys.platform.startswith("linux") and ImageTk is not None and icon_ico.exists():
+            with Image.open(icon_ico) as ico:
+                frames = [ImageTk.PhotoImage(ico.ico.getimage(size), master=root)
+                          for size in sorted(ico.ico.sizes(), reverse=True)]
+            root.iconphoto(True, *frames)
+            root._app_icon_photos = frames
             return
     except Exception:
         pass
@@ -513,6 +528,7 @@ class HostThrottle:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._next_time: dict[str, float] = {}
+        self._slow_until: dict[str, float] = {}
 
     def wait(
         self,
@@ -530,16 +546,21 @@ class HostThrottle:
             with self._lock:
                 next_time = self._next_time.get(host, 0.0)
                 if now >= next_time:
-                    self._next_time[host] = now + min_interval
+                    gap = min_interval
+                    if now < self._slow_until.get(host, 0.0):
+                        gap = max(gap, RATE_LIMIT_RECOVERY_INTERVAL)
+                    self._next_time[host] = now + gap
                     return
                 delay = next_time - now
             sleep_interruptible(min(delay, 1.0), cancel_event, pause_event)
 
-    def penalize(self, url: str, seconds: float) -> None:
+    def penalize(self, url: str, seconds: float, *, rate_limited: bool = False) -> None:
         host = urllib.parse.urlparse(url).netloc.lower() or "default"
         until = time.monotonic() + max(0.0, seconds)
         with self._lock:
             self._next_time[host] = max(self._next_time.get(host, 0.0), until)
+            if rate_limited:
+                self._slow_until[host] = max(self._slow_until.get(host, 0.0), until + RATE_LIMIT_RECOVERY_WINDOW)
 
 
 HOST_THROTTLE = HostThrottle()
@@ -773,11 +794,12 @@ def normalize_album_owner_url(user_token: str) -> str:
     return f"https://www.flickr.com/photos/{encoded}/"
 
 
-def ssl_context() -> ssl.SSLContext | None:
+@lru_cache(maxsize=1)
+def ssl_context() -> ssl.SSLContext:
     try:
         import certifi
     except ImportError:
-        return None
+        return ssl.create_default_context()
     return ssl.create_default_context(cafile=certifi.where())
 
 
@@ -809,10 +831,10 @@ def retry_delay_from_http_error(exc: urllib.error.HTTPError, attempt: int) -> fl
     if retry_after:
         retry_after = retry_after.strip()
         if retry_after.isdigit():
-            return min(float(retry_after), HTTP_MAX_RETRY_DELAY)
+            return float(retry_after)
         try:
             parsed = email.utils.parsedate_to_datetime(retry_after)
-            return min(max(0.0, parsed.timestamp() - time.time()), HTTP_MAX_RETRY_DELAY)
+            return max(0.0, parsed.timestamp() - time.time())
         except (TypeError, ValueError, OverflowError):
             pass
     if exc.code == 429:
@@ -843,29 +865,26 @@ def open_with_retries(
     retry_log: Callable[[str], None] | None = None,
 ):
     url = request.full_url
-    last_error: urllib.error.HTTPError | None = None
     for attempt in range(1, HTTP_MAX_RETRIES + 1):
         HOST_THROTTLE.wait(url, min_interval, cancel_event=cancel_event, pause_event=pause_event)
         try:
             apply_cookie_header(request)
             return urllib.request.urlopen(request, timeout=timeout, context=ssl_context())
         except urllib.error.HTTPError as exc:
-            if exc.code not in HTTP_RETRY_STATUS_CODES or attempt >= HTTP_MAX_RETRIES:
+            if exc.code not in HTTP_RETRY_STATUS_CODES:
+                raise
+            delay = retry_delay_from_http_error(exc, attempt)
+            HOST_THROTTLE.penalize(url, delay, rate_limited=exc.code == 429)
+            if attempt >= HTTP_MAX_RETRIES:
                 if exc.code == 429:
+                    exc.close()
                     raise FlickrAPIError(tr("rate_limit_failed", attempt=attempt)) from exc
                 raise
-            last_error = exc
-            delay = retry_delay_from_http_error(exc, attempt)
+            exc.close()
             if retry_log:
                 if exc.code == 429 and attempt == 1:
                     retry_log(tr("rate_limit_notice"))
                 retry_log(tr("retry_wait", code=exc.code, delay=delay, attempt=attempt, max_attempts=HTTP_MAX_RETRIES))
-            HOST_THROTTLE.penalize(url, delay)
-            sleep_interruptible(delay, cancel_event, pause_event)
-        except urllib.error.URLError:
-            raise
-    if last_error:
-        raise last_error
     raise FlickrAPIError(tr("network_request_failed"))
 
 
@@ -1786,9 +1805,10 @@ class DownloaderApp:
     def __init__(self, root: tk.Tk, initial_language: str | None = None):
         self.root = root
         self.root.title(APP_NAME)
+        self.display = configure_display(self.root)
+        self.root.geometry(self.display.initial_geometry())
+        self.root.minsize(*self.display.fit(820, 680))
         set_window_icon(self.root)
-        self.root.geometry("900x760")
-        self.root.minsize(820, 680)
 
         self.config = load_config()
         self.language_code = set_app_language(initial_language or self.config.get("language", "zh"))
@@ -1828,7 +1848,8 @@ class DownloaderApp:
         return tr(key, self.language_code, **kwargs)
 
     def _build_ui(self) -> None:
-        padding = {"padx": 14, "pady": 8}
+        px = self.display.px
+        padding = {"padx": px(14), "pady": px(8)}
         main = ttk.Frame(self.root)
         main.pack(fill="both", expand=True)
 
@@ -1837,15 +1858,15 @@ class DownloaderApp:
         form.columnconfigure(1, weight=1)
 
         self.album_url_label = ttk.Label(form, text=self._t("label_album_url"))
-        self.album_url_label.grid(row=0, column=0, sticky="w", padx=(0, 10), pady=6)
-        ttk.Entry(form, textvariable=self.album_url_var).grid(row=0, column=1, sticky="ew", pady=6)
+        self.album_url_label.grid(row=0, column=0, sticky="w", padx=(0, px(10)), pady=px(6))
+        ttk.Entry(form, textvariable=self.album_url_var).grid(row=0, column=1, sticky="ew", pady=px(6))
         self.confirm_button = ttk.Button(form, text=self._t("btn_confirm"), command=self._confirm_album)
-        self.confirm_button.grid(row=0, column=2, padx=(8, 0), pady=6)
+        self.confirm_button.grid(row=0, column=2, padx=(px(8), 0), pady=px(6))
 
         self.resolution_label = ttk.Label(form, text=self._t("label_resolution"))
-        self.resolution_label.grid(row=1, column=0, sticky="w", padx=(0, 10), pady=6)
+        self.resolution_label.grid(row=1, column=0, sticky="w", padx=(0, px(10)), pady=px(6))
         resolution_row = ttk.Frame(form)
-        resolution_row.grid(row=1, column=1, columnspan=2, sticky="w", pady=6)
+        resolution_row.grid(row=1, column=1, columnspan=2, sticky="w", pady=px(6))
         self.resolution_combo = ttk.Combobox(
             resolution_row,
             textvariable=self.resolution_var,
@@ -1859,28 +1880,28 @@ class DownloaderApp:
             text=self._t("fallback_check"),
             variable=self.fallback_var,
         )
-        self.fallback_check.pack(side="left", padx=(14, 0))
+        self.fallback_check.pack(side="left", padx=(px(14), 0))
 
         self.output_label = ttk.Label(form, text=self._t("label_output"))
-        self.output_label.grid(row=2, column=0, sticky="w", padx=(0, 10), pady=6)
-        ttk.Entry(form, textvariable=self.output_var).grid(row=2, column=1, sticky="ew", pady=6)
+        self.output_label.grid(row=2, column=0, sticky="w", padx=(0, px(10)), pady=px(6))
+        ttk.Entry(form, textvariable=self.output_var).grid(row=2, column=1, sticky="ew", pady=px(6))
         self.output_button = ttk.Button(form, text=self._t("btn_browse"), command=self._choose_output)
-        self.output_button.grid(row=2, column=2, padx=(8, 0), pady=6)
+        self.output_button.grid(row=2, column=2, padx=(px(8), 0), pady=px(6))
 
         self.cookie_label = ttk.Label(form, text=self._t("label_cookie"))
-        self.cookie_label.grid(row=3, column=0, sticky="w", padx=(0, 10), pady=6)
-        ttk.Entry(form, textvariable=self.cookies_var).grid(row=3, column=1, sticky="ew", pady=6)
+        self.cookie_label.grid(row=3, column=0, sticky="w", padx=(0, px(10)), pady=px(6))
+        ttk.Entry(form, textvariable=self.cookies_var).grid(row=3, column=1, sticky="ew", pady=px(6))
         self.cookies_button = ttk.Button(form, text=self._t("btn_browse"), command=self._choose_cookies)
-        self.cookies_button.grid(row=3, column=2, padx=(8, 0), pady=6)
+        self.cookies_button.grid(row=3, column=2, padx=(px(8), 0), pady=px(6))
 
         self.workers_label = ttk.Label(form, text=self._t("label_workers"))
-        self.workers_label.grid(row=4, column=0, sticky="w", padx=(0, 10), pady=6)
+        self.workers_label.grid(row=4, column=0, sticky="w", padx=(0, px(10)), pady=px(6))
         options_row = ttk.Frame(form)
-        options_row.grid(row=4, column=1, columnspan=2, sticky="w", pady=6)
+        options_row.grid(row=4, column=1, columnspan=2, sticky="w", pady=px(6))
         self.thread_spinbox = ttk.Spinbox(options_row, from_=1, to=16, textvariable=self.thread_count_var, width=8)
         self.thread_spinbox.pack(side="left")
         self.conflict_label = ttk.Label(options_row, text=self._t("label_conflict"))
-        self.conflict_label.pack(side="left", padx=(22, 8))
+        self.conflict_label.pack(side="left", padx=(px(22), px(8)))
         self.conflict_combo = ttk.Combobox(
             options_row,
             textvariable=self.conflict_var,
@@ -1891,7 +1912,7 @@ class DownloaderApp:
         self.conflict_combo.pack(side="left")
 
         self.language_label = ttk.Label(form, text=self._t("label_language"))
-        self.language_label.grid(row=5, column=0, sticky="w", padx=(0, 10), pady=6)
+        self.language_label.grid(row=5, column=0, sticky="w", padx=(0, px(10)), pady=px(6))
         self.language_combo = ttk.Combobox(
             form,
             textvariable=self.language_var,
@@ -1899,7 +1920,7 @@ class DownloaderApp:
             state="readonly",
             width=22,
         )
-        self.language_combo.grid(row=5, column=1, sticky="w", pady=6)
+        self.language_combo.grid(row=5, column=1, sticky="w", pady=px(6))
         self.language_combo.bind("<<ComboboxSelected>>", self._change_language)
 
         controls = ttk.Frame(main)
@@ -1907,26 +1928,26 @@ class DownloaderApp:
         self.start_button = ttk.Button(controls, text=self._t("btn_start"), command=self._start_download, state="disabled")
         self.start_button.pack(side="left")
         self.pause_button = ttk.Button(controls, text=self._t("btn_pause"), command=self._toggle_pause, state="disabled")
-        self.pause_button.pack(side="left", padx=(8, 0))
+        self.pause_button.pack(side="left", padx=(px(8), 0))
         self.stop_button = ttk.Button(controls, text=self._t("btn_stop"), command=self._stop_download, state="disabled")
-        self.stop_button.pack(side="left", padx=(8, 0))
+        self.stop_button.pack(side="left", padx=(px(8), 0))
 
         self.progress = ttk.Progressbar(controls, mode="determinate", maximum=100)
-        self.progress.pack(side="left", fill="x", expand=True, padx=(14, 0))
+        self.progress.pack(side="left", fill="x", expand=True, padx=(px(14), 0))
 
-        ttk.Label(main, textvariable=self.status_var).pack(fill="x", padx=14)
+        ttk.Label(main, textvariable=self.status_var).pack(fill="x", padx=px(14))
 
         preview_frame = ttk.Frame(main)
-        preview_frame.pack(fill="x", padx=14, pady=(4, 8))
+        preview_frame.pack(fill="x", padx=px(14), pady=(px(4), px(8)))
         preview_frame.columnconfigure(1, weight=1)
         self.preview_label = ttk.Label(preview_frame, text=self._t("no_preview"), width=24, anchor="center")
-        self.preview_label.grid(row=0, column=0, sticky="nw", padx=(0, 12))
-        ttk.Label(preview_frame, textvariable=self.album_info_var, wraplength=640, justify="left").grid(
+        self.preview_label.grid(row=0, column=0, sticky="nw", padx=(0, px(12)))
+        ttk.Label(preview_frame, textvariable=self.album_info_var, wraplength=px(640), justify="left").grid(
             row=0, column=1, sticky="nw"
         )
 
         log_frame = ttk.Frame(main)
-        log_frame.pack(fill="both", expand=True, padx=14, pady=(8, 14))
+        log_frame.pack(fill="both", expand=True, padx=px(14), pady=(px(8), px(14)))
         log_frame.rowconfigure(0, weight=1)
         log_frame.columnconfigure(0, weight=1)
 
@@ -1938,7 +1959,7 @@ class DownloaderApp:
 
         ttk.Style(self.root).configure("Link.TLabel", foreground="#0563c1")
         footer = ttk.Frame(main)
-        footer.pack(fill="x", padx=14, pady=(0, 10))
+        footer.pack(before=log_frame, side="bottom", fill="x", padx=px(14), pady=(0, px(10)))
         footer.columnconfigure(0, weight=1)
         footer_info = ttk.Frame(footer)
         footer_info.grid(row=0, column=1, sticky="e")
@@ -2380,7 +2401,7 @@ class DownloaderApp:
             return
         try:
             image = Image.open(io.BytesIO(preview_bytes))
-            image.thumbnail((190, 140))
+            image.thumbnail((self.display.px(190), self.display.px(140)), Image.Resampling.LANCZOS)
             self.preview_photo = ImageTk.PhotoImage(image)
             self.preview_label.configure(image=self.preview_photo, text="")
         except Exception:
@@ -2501,14 +2522,8 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:
             pass
 
+    enable_windows_dpi()
     root = tk.Tk()
-    try:
-        if sys.platform == "win32":
-            from ctypes import windll
-
-            windll.shcore.SetProcessDpiAwareness(1)
-    except Exception:
-        pass
     DownloaderApp(root, initial_language=args.language or None)
     root.mainloop()
     return 0

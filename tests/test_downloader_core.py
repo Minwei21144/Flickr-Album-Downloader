@@ -3,6 +3,8 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
 
 import flickr_album_downloader as downloader
 import update_checker
@@ -148,9 +150,49 @@ class DownloaderCoreTests(unittest.TestCase):
         self.assertEqual(tr("btn_start", "en"), "Start download")
 
     def test_download_interval_scales_with_workers(self):
-        self.assertEqual(download_interval_for_workers(1), 6.0)
-        self.assertEqual(download_interval_for_workers(4), 1.5)
-        self.assertEqual(download_interval_for_workers(99), 0.25)
+        self.assertEqual(download_interval_for_workers(1), 1.0)
+        self.assertEqual(download_interval_for_workers(2), 0.5)
+        self.assertEqual(download_interval_for_workers(4), 0.375)
+        self.assertEqual(download_interval_for_workers(99), 0.375)
+
+    def test_reuses_verified_tls_context(self):
+        context = downloader.ssl_context()
+        self.assertIs(context, downloader.ssl_context())
+        self.assertTrue(context.check_hostname)
+        self.assertEqual(context.verify_mode, downloader.ssl.CERT_REQUIRED)
+
+    def test_shared_cooldown_and_slow_recovery_after_429(self):
+        request = downloader.urllib.request.Request("https://a.test/one")
+        error = HTTPError(request.full_url, 429, "limited", {"Retry-After": "900"}, None)
+        clock = [0.0]
+        def advance(seconds, *_):
+            clock[0] += seconds
+        throttle = downloader.HostThrottle()
+        with patch.object(downloader, "HOST_THROTTLE", throttle), patch.object(downloader, "HTTP_MAX_RETRIES", 1), \
+             patch.object(downloader.urllib.request, "urlopen", side_effect=error), \
+             patch.object(downloader, "apply_cookie_header"), patch.object(downloader.time, "monotonic", lambda: clock[0]), \
+             patch.object(downloader, "sleep_interruptible", advance):
+            with self.assertRaises(downloader.FlickrAPIError):
+                downloader.open_with_retries(request, timeout=5, min_interval=0.375)
+            throttle.wait("https://b.test/image", 0.375)
+            self.assertEqual(clock[0], 0)
+            throttle.wait("https://a.test/two", 0.375)
+            self.assertEqual(clock[0], 900)
+            throttle.wait("https://a.test/three", 0.375)
+            self.assertEqual(clock[0], 906)
+            clock[0] = 1000
+            throttle.wait(request.full_url, 0.375)
+            throttle.wait(request.full_url, 0.375)
+            self.assertEqual(clock[0], 1000.375)
+
+    def test_cancel_during_host_cooldown(self):
+        throttle = downloader.HostThrottle()
+        url = "https://a.test/image"
+        throttle.penalize(url, 900, rate_limited=True)
+        cancel = threading.Event()
+        with patch.object(downloader, "sleep_interruptible", side_effect=lambda *_: cancel.set()):
+            with self.assertRaises(downloader.DownloadCancelled):
+                throttle.wait(url, 1.0, cancel_event=cancel)
 
     def test_album_preview_prefers_cover_url(self):
         album = AlbumData(
@@ -179,7 +221,7 @@ class DownloaderCoreTests(unittest.TestCase):
         max_active = 0
         lock = threading.Lock()
 
-        def fake_download(source_url, target_path, cancel_event=None, pause_event=None, log=None, min_interval=6.0):
+        def fake_download(source_url, target_path, cancel_event=None, pause_event=None, log=None, min_interval=None):
             nonlocal active, max_active
             intervals.append(min_interval)
             with lock:
@@ -207,7 +249,7 @@ class DownloaderCoreTests(unittest.TestCase):
         finally:
             downloader.download_to_file = original_download_to_file
 
-        self.assertEqual(intervals, [1.5, 1.5, 1.5, 1.5])
+        self.assertEqual(intervals, [download_interval_for_workers(4)] * 4)
         self.assertGreater(max_active, 1)
 
     def test_download_worker_getter_can_increase_during_run(self):
@@ -218,7 +260,7 @@ class DownloaderCoreTests(unittest.TestCase):
         max_active = 0
         lock = threading.Lock()
 
-        def fake_download(source_url, target_path, cancel_event=None, pause_event=None, log=None, min_interval=6.0):
+        def fake_download(source_url, target_path, cancel_event=None, pause_event=None, log=None, min_interval=None):
             nonlocal active, max_active
             intervals.append(min_interval)
             with lock:
@@ -256,14 +298,14 @@ class DownloaderCoreTests(unittest.TestCase):
         finally:
             downloader.download_to_file = original_download_to_file
 
-        self.assertIn(6.0, intervals)
-        self.assertIn(1.5, intervals)
+        self.assertIn(download_interval_for_workers(1), intervals)
+        self.assertIn(download_interval_for_workers(4), intervals)
         self.assertGreater(max_active, 1)
 
     def test_download_removes_manifest_file(self):
         original_download_to_file = downloader.download_to_file
 
-        def fake_download(source_url, target_path, cancel_event=None, pause_event=None, log=None, min_interval=6.0):
+        def fake_download(source_url, target_path, cancel_event=None, pause_event=None, log=None, min_interval=None):
             Path(target_path).write_bytes(b"image")
             return "image/jpeg"
 

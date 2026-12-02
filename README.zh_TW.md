@@ -6,7 +6,7 @@
 
 Flickr 相簿下載器是一個簡單的桌面工具，用來把 Flickr 相簿儲存到本機資料夾。它支援公開相簿、Flickr 分享短連結、guest pass 連結，以及你已經能在登入瀏覽器中查看的私人相簿。
 
-目前版本：`1.1.1`
+目前版本：`1.1.2`
 
 ## 下載
 
@@ -14,9 +14,9 @@ Flickr 相簿下載器是一個簡單的桌面工具，用來把 Flickr 相簿�
 
 Release 檔案：
 
-- Windows：`FlickrAlbumDownloader-1.1.1-windows-x64.exe`、`windows-x86.exe`、`windows-arm64.exe`
-- macOS 未簽章 app ZIP：`FlickrAlbumDownloader-1.1.1-macos-arm64.app.zip`、`macos-x64.app.zip`
-- Linux AppImage：`FlickrAlbumDownloader-1.1.1-linux-x64.AppImage`、`linux-arm64.AppImage`
+- Windows：`FlickrAlbumDownloader-1.1.2-windows-x64.exe`、`windows-x86.exe`、`windows-arm64.exe`
+- macOS 未簽章 app ZIP：`FlickrAlbumDownloader-1.1.2-macos-arm64.app.zip`、`macos-x64.app.zip`
+- Linux AppImage：`FlickrAlbumDownloader-1.1.2-linux-x64.AppImage`、`linux-arm64.AppImage`
 
 macOS 版本在未設定 Apple Developer ID 公證資訊時會是未簽章版本。請參考 [未簽章 macOS 安裝說明](docs/macos-unsigned-install.zh_TW.md)。
 
@@ -32,7 +32,8 @@ macOS 版本在未設定 Apple Developer ID 公證資訊時會是未簽章版本
 - 支援暫停、繼續、停止，以及從既有檔案恢復進度。
 - 支援使用者自行設定同時下載數量。
 - 支援資料夾衝突處理：恢復、跳過、覆蓋、另存新資料夾。
-- 內建 Flickr HTTP 429 限流重試與退避等待。
+- 遇到 Flickr 限流（HTTP 429），連到同一主機的下載會一起等待，並遵守伺服器指定的 `Retry-After` 時間。
+- Windows 視窗與控制項會跟隨系統顯示縮放比例，變更系統設定後請重新開啟程式。
 
 ## 使用注意事項
 

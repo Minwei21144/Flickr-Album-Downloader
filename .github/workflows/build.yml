@@ -14,7 +14,7 @@ jobs:
   build:
     name: Build ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.experimental }}
+    continue-on-error: ${{ matrix.experimental && github.ref_type != 'tag' }}
     strategy:
       fail-fast: false
       matrix:
@@ -90,6 +90,9 @@ jobs:
         shell: pwsh
         run: |
           $version = python -c "from app_metadata import APP_VERSION; print(APP_VERSION)"
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match application version $version."
+          }
           "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "APP_SLUG=FlickrAlbumDownloader" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
@@ -106,18 +109,12 @@ jobs:
         run: python -m unittest discover -s tests
 
       - name: Generate icon assets
-        run: python tools/generate_icons.py
+        if: matrix.package-kind != 'windows'
+        run: python tools/generate_icons.py --platform ${{ matrix.package-kind }}
 
       - name: Generate macOS icon
         if: runner.os == 'macOS'
-        run: |
-          mkdir -p assets/icon.iconset
-          for size in 16 32 128 256 512; do
-            sips -z "$size" "$size" assets/icon.png --out "assets/icon.iconset/icon_${size}x${size}.png"
-            double_size=$((size * 2))
-            sips -z "$double_size" "$double_size" assets/icon.png --out "assets/icon.iconset/icon_${size}x${size}@2x.png"
-          done
-          iconutil -c icns assets/icon.iconset -o assets/icon.icns
+        run: iconutil -c icns build/icons/icon.iconset -o build/icons/icon.icns
 
       - name: Check macOS notarization configuration
         if: matrix.package-kind == 'macos'
@@ -201,7 +198,7 @@ jobs:
             -y \
             --windowed \
             --name "Flickr Album Downloader" \
-            --icon assets/icon.icns \
+            --icon build/icons/icon.icns \
             --osx-bundle-identifier "io.github.minwei21144.flickr-album-downloader" \
             --add-data "assets/icon.png:assets" \
             --add-data "assets/icon.ico:assets" \
@@ -290,10 +287,10 @@ jobs:
           asset_name="$APP_SLUG-$APP_VERSION-${{ matrix.release-suffix }}.AppImage"
           appdir="dist/FlickrAlbumDownloader.AppDir"
           rm -rf "$appdir"
-          mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" "$appdir/usr/share/icons/hicolor/256x256/apps" "$appdir/usr/share/doc/flickr-album-downloader"
+          mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" "$appdir/usr/share/icons" "$appdir/usr/share/doc/flickr-album-downloader"
           cp -R "dist/Flickr Album Downloader" "$appdir/usr/bin/Flickr Album Downloader"
-          cp assets/icon.png "$appdir/flickr-album-downloader.png"
-          cp assets/icon.png "$appdir/usr/share/icons/hicolor/256x256/apps/flickr-album-downloader.png"
+          cp -R build/icons/hicolor "$appdir/usr/share/icons/"
+          cp build/icons/hicolor/256x256/apps/flickr-album-downloader.png "$appdir/flickr-album-downloader.png"
           cp LICENSE "$appdir/usr/share/doc/flickr-album-downloader/LICENSE"
           cp THIRD_PARTY_NOTICES.md "$appdir/usr/share/doc/flickr-album-downloader/THIRD_PARTY_NOTICES.md"
           printf '%s\n' \
@@ -334,6 +331,7 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: dist/FlickrAlbumDownloader-*-${{ matrix.release-suffix }}.*
+          if-no-files-found: error
 
       - name: Clean up macOS signing keychain
         if: always() && matrix.package-kind == 'macos' && env.MACOS_NOTARIZATION_ENABLED == 'true'
@@ -348,6 +346,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Check out release notes
+        uses: actions/checkout@v4
+
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
@@ -356,8 +357,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            release-assets/**/*.exe
-            release-assets/**/*.zip
-            release-assets/**/*.dmg
-            release-assets/**/*.AppImage
+          name: ${{ github.ref_name }}
+          body_path: docs/releases/${{ github.ref_name }}.md
+          fail_on_unmatched_files: true
+          files: release-assets/*/FlickrAlbumDownloader-*
