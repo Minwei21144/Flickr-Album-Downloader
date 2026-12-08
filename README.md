@@ -6,7 +6,7 @@
 
 Flickr Album Downloader is a small desktop tool for saving Flickr albums to a local folder. It supports public albums, Flickr share links, guest pass links, and private albums that you can access in your signed-in browser.
 
-Current version: `1.1.2`
+Current version: `1.1.3`
 
 ## Download
 
@@ -14,9 +14,9 @@ Download the packaged app from the [Releases page](https://github.com/Minwei2114
 
 Release files:
 
-- Windows: `FlickrAlbumDownloader-1.1.2-windows-x64.exe`, `windows-x86.exe`, `windows-arm64.exe`
-- macOS unsigned app ZIP: `FlickrAlbumDownloader-1.1.2-macos-arm64.app.zip`, `macos-x64.app.zip`
-- Linux AppImage: `FlickrAlbumDownloader-1.1.2-linux-x64.AppImage`, `linux-arm64.AppImage`
+- Windows: `FlickrAlbumDownloader-1.1.3-windows-x64.exe`, `windows-x86.exe`, `windows-arm64.exe`
+- macOS unsigned app ZIP: `FlickrAlbumDownloader-1.1.3-macos-arm64.app.zip`, `macos-x64.app.zip`
+- Linux AppImage: `FlickrAlbumDownloader-1.1.3-linux-x64.AppImage`, `linux-arm64.AppImage`
 
 macOS builds are unsigned unless Apple Developer ID notarization secrets are configured. See [unsigned macOS install notes](docs/macos-unsigned-install.md).
 
@@ -25,6 +25,7 @@ macOS builds are unsigned unless Apple Developer ID notarization secrets are con
 - Simple Windows, macOS, and Linux desktop app.
 - GUI language switch: English and Traditional Chinese.
 - Supports standard album URLs, short share URLs, and guest pass URLs.
+- No API key is needed for public albums that allow downloads. The app checks the item count before downloading and uses the download link offered on each photo's size page.
 - Optional `cookies.txt` import for private albums you can view while signed in.
 - Original / largest available download by default.
 - Optional fallback to the nearest available size when the selected size is missing.
@@ -39,6 +40,7 @@ macOS builds are unsigned unless Apple Developer ID notarization secrets are con
 
 - Use this tool only for albums and files you are allowed to access and save.
 - Private albums require browser cookies from a Flickr session that already has access.
+- An optional CLI API key rejected by Flickr (error 100) triggers one retry via the album web page. Rate limits and access denials are not treated as key failures. If the web page exposes only video posters, the app reports the missing video links instead of saving posters as videos.
 - High parallel download counts can trigger Flickr HTTP 429. For large original-size albums, start with `1` worker and resume mode, then increase gradually.
 - If 429 continues for more than about 10 minutes, wait and try later. Do not repeatedly switch IP addresses to bypass service limits.
 

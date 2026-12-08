@@ -6,7 +6,7 @@
 
 Flickr 相簿下載器是一個簡單的桌面工具，用來把 Flickr 相簿儲存到本機資料夾。它支援公開相簿、Flickr 分享短連結、guest pass 連結，以及你已經能在登入瀏覽器中查看的私人相簿。
 
-目前版本：`1.1.2`
+目前版本：`1.1.3`
 
 ## 下載
 
@@ -14,9 +14,9 @@ Flickr 相簿下載器是一個簡單的桌面工具，用來把 Flickr 相簿�
 
 Release 檔案：
 
-- Windows：`FlickrAlbumDownloader-1.1.2-windows-x64.exe`、`windows-x86.exe`、`windows-arm64.exe`
-- macOS 未簽章 app ZIP：`FlickrAlbumDownloader-1.1.2-macos-arm64.app.zip`、`macos-x64.app.zip`
-- Linux AppImage：`FlickrAlbumDownloader-1.1.2-linux-x64.AppImage`、`linux-arm64.AppImage`
+- Windows：`FlickrAlbumDownloader-1.1.3-windows-x64.exe`、`windows-x86.exe`、`windows-arm64.exe`
+- macOS 未簽章 app ZIP：`FlickrAlbumDownloader-1.1.3-macos-arm64.app.zip`、`macos-x64.app.zip`
+- Linux AppImage：`FlickrAlbumDownloader-1.1.3-linux-x64.AppImage`、`linux-arm64.AppImage`
 
 macOS 版本在未設定 Apple Developer ID 公證資訊時會是未簽章版本。請參考 [未簽章 macOS 安裝說明](docs/macos-unsigned-install.zh_TW.md)。
 
@@ -25,6 +25,7 @@ macOS 版本在未設定 Apple Developer ID 公證資訊時會是未簽章版本
 - 支援 Windows、macOS、Linux 桌面環境。
 - 圖形介面支援英文與繁體中文切換。
 - 支援標準相簿網址、短分享網址與 guest pass 網址。
+- 允許下載的公開相簿不需要 API Key。程式會先核對項目數量，再從每張相片的尺寸頁取得 Flickr 提供的下載連結。
 - 可匯入 `cookies.txt`，下載你登入後可查看的私人相簿。
 - 預設下載原檔 / 最大可用尺寸。
 - 選定尺寸不存在時，可選擇改用最接近的可用尺寸。
@@ -39,6 +40,7 @@ macOS 版本在未設定 Apple Developer ID 公證資訊時會是未簽章版本
 
 - 請只下載你有權存取與保存的相簿和檔案。
 - 私人相簿需要從已登入且有權限查看 Flickr 的瀏覽器匯出 cookies。
+- 如果自備的命令列 API Key 被 Flickr 拒絕（錯誤 100），程式會改用相簿網頁重試一次。限流或權限不足不會觸發此重試；如果網頁只提供影片封面，會提示缺少影片連結，不會將封面當作影片下載。
 - 過高的同時下載數可能觸發 Flickr HTTP 429。大型原檔相簿建議先用 `1` 個下載執行緒與恢復模式，再逐步提高。
 - 如果 429 持續超過約 10 分鐘，請先等待再試。不要頻繁切換 IP 來規避服務限制。
 

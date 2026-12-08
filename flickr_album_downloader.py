@@ -38,6 +38,7 @@ from app_metadata import (
     APP_VERSION,
 )
 from desktop_display import configure_display, enable_windows_dpi, install_windows_icons
+from flickr_web import AlbumPage, PhotoItem, SizeItem, next_album_url, public_download_link, public_slides
 from update_checker import UpdateCheckResult, check_for_update
 
 _TCL_DLL_REF = None
@@ -80,20 +81,18 @@ except ImportError:
     messagebox = None
 
 try:
-    from PIL import Image, ImageTk
+    from PIL import Image
 except ImportError:
     Image = None
+
+try:
+    from PIL import ImageTk
+except ImportError:
     ImageTk = None
 
 
 APP_DIR_NAME = "flickr-album-downloader"
 API_ENDPOINT = "https://www.flickr.com/services/rest/"
-PUBLIC_API_KEY_URLS = [
-    "https://www.flickr.com/explore",
-    "https://www.flickr.com/photos",
-    "https://www.flickr.com/search/",
-    "https://www.flickr.com/services/api/",
-]
 USER_AGENT = APP_USER_AGENT
 HTTP_RETRY_STATUS_CODES = {429, 500, 502, 503, 504}
 HTTP_MAX_RETRIES = 12
@@ -271,10 +270,18 @@ TEXT = {
         "photo_target_missing": "這張照片沒有 {target}px 這個尺寸。",
         "preview_failed": "縮圖讀取失敗：{error}",
         "preview_loading": "讀取中...",
-        "public_access_info": "取得 Flickr 公開存取資訊...",
+        "web_retry_key": "Flickr 拒絕了 API Key（錯誤 100），改以網頁重新讀取相簿一次。",
+        "web_album_list": "正在讀取 Flickr 公開播放器的相簿清單...",
+        "web_download_disabled": "Flickr 未開放這本相簿的下載。",
+        "web_size_unavailable": "Flickr 的尺寸頁未提供 {label} 的下載連結。",
+        "web_image_dependency": "驗證下載的相片需要 Pillow。請安裝 requirements.txt 中的套件。",
+        "web_size_mismatch": "Flickr 傳回的檔案和所選尺寸 {width} × {height} 不符，未儲存。",
+        "web_album_incomplete": "相簿清單不完整：讀到 {actual}／{expected} 個不重複的項目，未開始下載。",
+        "web_album_verified": "已核對相簿清單：{count}／{count} 個項目。",
+        "web_video_missing": "Flickr 網頁沒有提供全部 {count} 段影片的下載連結，未將影片封面當成影片下載。",
         "rate_limit_notice": "Flickr 回傳 HTTP 429，表示這個網路出口的下載請求被暫時限流。程式會先進入緩衝等待並自動重試；請不要提高線程數。若等待 10 分鐘以上仍持續被擋，建議稍後再試，或改用你有權使用的其他網路出口/IP。請勿反覆切換 IP 來規避 Flickr 的服務限制。",
         "rate_limit_failed": "Flickr 回傳 429 速率限制，已重試 {attempt} 次後仍失敗。請降低同時下載數量後再試。",
-        "read_guest_page": "讀取 guest pass 頁面第 {page} 頁...",
+        "read_guest_page": "正在讀取相簿網頁第 {page} 頁...",
         "resolution_wait": "請先確認相簿",
         "retry_wait": "HTTP {code}，等待 {delay:.0f} 秒後重試（第 {attempt}/{max_attempts} 次）",
         "saved_file": "已儲存：{filename}（{label}）",
@@ -292,8 +299,6 @@ TEXT = {
         "status_processing": "處理中...",
         "status_ready": "準備好了。",
         "status_starting": "開始處理...",
-        "site_key_failed": "無法取得 Flickr 公開 site key：{detail}",
-        "site_key_missing_detail": "已讀取頁面但沒有找到 site key",
         "url_not_flickr_album": "這看起來不像 Flickr 相簿 URL。",
         "url_read_failed": "網址讀取失敗：{reason}",
         "url_read_http_403": "網址讀取 HTTP 錯誤：403。若這是私人或 guest pass 連結，請匯入已登入 Flickr 的 cookies.txt。",
@@ -378,10 +383,18 @@ TEXT = {
         "photo_target_missing": "This photo does not have a {target}px size.",
         "preview_failed": "Preview failed: {error}",
         "preview_loading": "Loading...",
-        "public_access_info": "Getting Flickr public access information...",
+        "web_retry_key": "Flickr rejected the API key (error 100). Retrying once using the album web page.",
+        "web_album_list": "Reading the album list from Flickr's public player...",
+        "web_download_disabled": "Flickr does not allow downloads for this album.",
+        "web_size_unavailable": "Flickr's size page does not offer a download link for {label}.",
+        "web_image_dependency": "Pillow is required to verify downloaded images. Install the packages in requirements.txt.",
+        "web_size_mismatch": "Flickr returned a file that does not match the selected {width} x {height} size. It was not saved.",
+        "web_album_incomplete": "Incomplete album: found {actual} of {expected} unique items. Download has not started.",
+        "web_album_verified": "Verified album list: {count} of {count} items.",
+        "web_video_missing": "Flickr's web page does not offer download links for all {count} videos. No video posters were downloaded in their place.",
         "rate_limit_notice": "Flickr returned HTTP 429, which means this network exit is temporarily rate limited. The app will buffer, wait, and retry automatically; do not increase the parallel download count. If it is still blocked after more than 10 minutes, try again later or use another network exit/IP that you are authorized to use. Do not repeatedly switch IPs to bypass Flickr service limits.",
         "rate_limit_failed": "Flickr returned 429 rate limiting and still failed after {attempt} retries. Lower the parallel download count and try again.",
-        "read_guest_page": "Reading guest pass page {page}...",
+        "read_guest_page": "Reading album web page {page}...",
         "resolution_wait": "Confirm an album first",
         "retry_wait": "HTTP {code}; waiting {delay:.0f}s before retry ({attempt}/{max_attempts})",
         "saved_file": "Saved: {filename} ({label})",
@@ -399,8 +412,6 @@ TEXT = {
         "status_processing": "Processing...",
         "status_ready": "Ready.",
         "status_starting": "Starting...",
-        "site_key_failed": "Could not get Flickr public site key: {detail}",
-        "site_key_missing_detail": "Pages were read but no site key was found",
         "url_not_flickr_album": "This does not look like a Flickr album URL.",
         "url_read_failed": "URL read failed: {reason}",
         "url_read_http_403": "URL read HTTP error: 403. For private or guest pass links, import cookies.txt from a browser that is signed in to Flickr.",
@@ -516,6 +527,10 @@ class FlickrAPIError(RuntimeError):
     pass
 
 
+class InvalidAPIKey(FlickrAPIError):
+    pass
+
+
 class DownloadCancelled(RuntimeError):
     pass
 
@@ -573,36 +588,6 @@ class AlbumRef:
 
 
 @dataclass(frozen=True)
-class PhotoItem:
-    photo_id: str
-    title: str
-    sizes: tuple["SizeItem", ...] = ()
-    thumbnail_url: str | None = None
-    media: str = "photo"
-
-
-@dataclass(frozen=True)
-class SizeItem:
-    label: str
-    width: int
-    height: int
-    source: str
-    preferred_extension: str | None = None
-
-    @property
-    def longest_edge(self) -> int:
-        return max(self.width, self.height)
-
-    @property
-    def pixel_count(self) -> int:
-        return self.width * self.height
-
-    @property
-    def is_original(self) -> bool:
-        return self.label.lower() == "original"
-
-
-@dataclass(frozen=True)
 class AlbumData:
     title: str
     canonical_url: str
@@ -639,7 +624,11 @@ def config_path() -> Path:
 def load_config() -> dict:
     path = config_path()
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        config = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(config, dict):
+            return {}
+        config.pop("public_api_key", None)  # Obsolete web-client key from earlier releases.
+        return config
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return {}
 
@@ -714,7 +703,7 @@ def parse_album_url(album_url: str) -> AlbumRef:
     parsed = urllib.parse.urlparse(normalize_url(text))
 
     host = parsed.netloc.lower()
-    if "flickr.com" not in host:
+    if host not in {"flickr.com", "www.flickr.com"} or parsed.scheme not in {"https", "http"}:
         raise ValueError(tr("url_not_flickr_album"))
 
     path = urllib.parse.unquote(parsed.path)
@@ -743,7 +732,8 @@ def find_album_ref_in_text(text: str) -> AlbumRef | None:
     return None
 
 
-def read_url(url: str, timeout: int = 30) -> tuple[str, str, str | None]:
+def read_url(url: str, timeout: int = 30, *, cancel_event: threading.Event | None = None,
+             send_cookies: bool = True) -> tuple[str, str, str | None]:
     request = urllib.request.Request(
         normalize_url(url),
         headers={
@@ -752,7 +742,8 @@ def read_url(url: str, timeout: int = 30) -> tuple[str, str, str | None]:
         },
     )
     try:
-        with open_with_retries(request, timeout=timeout, min_interval=HTML_REQUEST_INTERVAL) as response:
+        with open_with_retries(request, timeout=timeout, min_interval=HTML_REQUEST_INTERVAL,
+                               cancel_event=cancel_event, send_cookies=send_cookies) as response:
             final_url = response.geturl()
             content_type = response.headers.get("Content-Type")
             body = response.read().decode("utf-8", errors="replace")
@@ -765,7 +756,7 @@ def read_url(url: str, timeout: int = 30) -> tuple[str, str, str | None]:
     return final_url, body, content_type
 
 
-def resolve_album_ref(album_url: str) -> tuple[AlbumRef | None, str, str | None]:
+def resolve_album_ref(album_url: str, cancel_event: threading.Event | None = None) -> tuple[AlbumRef | None, str, str | None]:
     url = normalize_url(album_url)
     try:
         return parse_album_url(url), url, None
@@ -774,19 +765,15 @@ def resolve_album_ref(album_url: str) -> tuple[AlbumRef | None, str, str | None]
 
     parsed = urllib.parse.urlparse(url)
     host = parsed.netloc.lower()
-    if "flickr.com" not in host and "flic.kr" not in host:
+    if host not in {"flickr.com", "www.flickr.com", "flic.kr", "www.flic.kr"} or parsed.scheme not in {"https", "http"}:
         raise ValueError(tr("url_not_flickr_album"))
 
-    final_url, page, _ = read_url(url)
-    for candidate in (final_url, page):
-        try:
-            return parse_album_url(candidate), final_url, page
-        except ValueError:
-            found = find_album_ref_in_text(candidate)
-            if found:
-                canonical = f"https://www.flickr.com/photos/{found.user_token}/albums/{found.photoset_id}/"
-                return found, canonical, page
-    return None, final_url, page
+    final_url, page, _ = read_url(url, cancel_event=cancel_event)
+    try:
+        ref = parse_album_url(final_url)
+    except ValueError:
+        ref = find_album_ref_in_text(page)
+    return ref, final_url, page  # Preserve the access context of a guest pass.
 
 
 def normalize_album_owner_url(user_token: str) -> str:
@@ -863,12 +850,14 @@ def open_with_retries(
     cancel_event: threading.Event | None = None,
     pause_event: threading.Event | None = None,
     retry_log: Callable[[str], None] | None = None,
+    send_cookies: bool = True,
 ):
     url = request.full_url
     for attempt in range(1, HTTP_MAX_RETRIES + 1):
         HOST_THROTTLE.wait(url, min_interval, cancel_event=cancel_event, pause_event=pause_event)
         try:
-            apply_cookie_header(request)
+            if send_cookies:
+                apply_cookie_header(request)
             return urllib.request.urlopen(request, timeout=timeout, context=ssl_context())
         except urllib.error.HTTPError as exc:
             if exc.code not in HTTP_RETRY_STATUS_CODES:
@@ -886,34 +875,6 @@ def open_with_retries(
                     retry_log(tr("rate_limit_notice"))
                 retry_log(tr("retry_wait", code=exc.code, delay=delay, attempt=attempt, max_attempts=HTTP_MAX_RETRIES))
     raise FlickrAPIError(tr("network_request_failed"))
-
-
-def fetch_public_api_key() -> str:
-    patterns = [
-        r'\.flickr\.api\.site_key\s*=\s*"([^"]+)"',
-        r'"site_key"\s*:\s*"([^"]+)"',
-        r'"api_key"\s*:\s*"([^"]+)"',
-    ]
-    errors: list[str] = []
-    for url in PUBLIC_API_KEY_URLS:
-        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        try:
-            with open_with_retries(request, timeout=30, min_interval=HTML_REQUEST_INTERVAL) as response:
-                page = response.read().decode("utf-8", errors="replace")
-        except urllib.error.HTTPError as exc:
-            errors.append(f"{url}: HTTP {exc.code}")
-            continue
-        except urllib.error.URLError as exc:
-            errors.append(f"{url}: {exc.reason}")
-            continue
-
-        for pattern in patterns:
-            match = re.search(pattern, page)
-            if match:
-                return match.group(1)
-
-    detail = "; ".join(errors) if errors else tr("site_key_missing_detail")
-    raise FlickrAPIError(tr("site_key_failed", detail=detail))
 
 
 def api_request(api_key: str, method: str, **params) -> dict:
@@ -945,7 +906,8 @@ def api_request(api_key: str, method: str, **params) -> dict:
     if data.get("stat") != "ok":
         code = data.get("code", "unknown")
         message = data.get("message", "Unknown error")
-        raise FlickrAPIError(tr("api_reported_error", code=code, message=message))
+        error = InvalidAPIKey if str(code) == "100" else FlickrAPIError
+        raise error(tr("api_reported_error", code=code, message=message))
     return data
 
 
@@ -1416,91 +1378,73 @@ def parse_html_photo_cards(page: str) -> list[PhotoItem]:
     return photos
 
 
-def album_page_url(canonical_url: str, page: int) -> str:
-    base = canonical_url.split("?", 1)[0].rstrip("/")
-    query = urllib.parse.urlparse(canonical_url).query
-    if page <= 1:
-        path = base + "/"
-    else:
-        path = f"{base}/page{page}/"
-    return path + (f"?{query}" if query else "")
-
-
 def fetch_html_album(
     canonical_url: str,
     initial_page: str | None,
     fallback_title: str,
     log: Callable[[str], None] | None = None,
     cancel_event: threading.Event | None = None,
+    album_id: str | None = None,
 ) -> AlbumData:
-    pages: list[str] = []
-    if initial_page:
-        pages.append(initial_page)
+    if cancel_event and cancel_event.is_set():
+        raise DownloadCancelled(tr("cancelled"))
+    if initial_page is None:
+        canonical_url, initial_page, _ = read_url(canonical_url, cancel_event=cancel_event)
+    info = AlbumPage(initial_page, album_id)
+    title = parse_html_album_title(initial_page, fallback_title)
+    expected_count = info.total if info.total is not None else parse_html_expected_count(initial_page)
+    video_count = info.videos
+    cover_url = parse_html_cover_url(initial_page)
+    if info.can_download is False or info.can_download == 0:
+        raise FlickrAPIError(tr("web_download_disabled"))
+
+    if info.album_id and info.public and info.can_download is True:
+        if log:
+            log(tr("web_album_list"))
+        _, player, _ = read_url(f"https://embedr.flickr.com/photosets/{info.album_id}",
+                                cancel_event=cancel_event, send_cookies=False)
+        photos = public_slides(player, info.album_id)
     else:
-        _, page, _ = read_url(canonical_url)
-        pages.append(page)
-
-    title = parse_html_album_title(pages[0], fallback_title)
-    expected_count = parse_html_expected_count(pages[0])
-    cover_url = parse_html_cover_url(pages[0])
-    all_photos: list[PhotoItem] = []
-    seen: set[str] = set()
-
-    page_number = 1
-    while True:
-        if cancel_event and cancel_event.is_set():
-            raise DownloadCancelled(tr("cancelled"))
-        if page_number > len(pages):
-            try:
-                if log:
-                    log(tr("read_guest_page", page=page_number))
-                _, page, _ = read_url(album_page_url(canonical_url, page_number))
-            except FlickrAPIError:
+        # A guest pass stays on its own pages; never send its token to the public player.
+        current, page = canonical_url, initial_page
+        seen_pages = {current}
+        by_id = {}
+        while True:
+            if cancel_event and cancel_event.is_set():
+                raise DownloadCancelled(tr("cancelled"))
+            previous_count = len(by_id)
+            for photo in parse_html_photo_cards(page):
+                by_id.setdefault(photo.photo_id, photo)
+            next_url = next_album_url(current, info.next_href, info.album_id)
+            if not next_url or next_url in seen_pages or len(by_id) in (expected_count, previous_count):
                 break
-        else:
-            page = pages[page_number - 1]
+            if log:
+                log(tr("read_guest_page", page=len(seen_pages) + 1))
+            seen_pages.add(next_url)
+            current, page, _ = read_url(next_url, cancel_event=cancel_event)
+            info = AlbumPage(page, info.album_id)
+            if info.can_download is False or info.can_download == 0:
+                raise FlickrAPIError(tr("web_download_disabled"))
+        photos = list(by_id.values())
 
-        new_count = 0
-        for photo in parse_html_photo_cards(page):
-            if photo.photo_id in seen:
-                continue
-            seen.add(photo.photo_id)
-            all_photos.append(photo)
-            new_count += 1
-
-        if expected_count is not None and len(all_photos) >= expected_count:
-            break
-        if new_count == 0:
-            break
-        if new_count < 50 and page_number > 1:
-            break
-        page_number += 1
-
-    if not all_photos:
+    if expected_count is not None and len(photos) != expected_count:
+        raise FlickrAPIError(tr("web_album_incomplete", actual=len(photos), expected=expected_count))
+    if not photos:
         raise FlickrAPIError(tr("html_no_downloadable"))
+    if video_count and sum(p.media == "video" for p in photos) != video_count:
+        raise FlickrAPIError(tr("web_video_missing", count=video_count))
+    if log and expected_count is not None:
+        log(tr("web_album_verified", count=expected_count))
 
     return AlbumData(
         title=title,
         canonical_url=canonical_url,
-        photos=tuple(all_photos),
-        resolution_options=build_resolution_options(all_photos),
-        expected_count=expected_count or len(all_photos),
+        photos=tuple(photos),
+        resolution_options=build_resolution_options(photos),
+        expected_count=expected_count if expected_count is not None else len(photos),
         html_only=True,
         cover_url=cover_url,
     )
-
-
-def load_public_api_key(log: Callable[[str], None] | None = None) -> str:
-    cached = load_config().get("public_api_key")
-    if cached:
-        return cached
-    if log:
-        log(tr("public_access_info"))
-    api_key = fetch_public_api_key()
-    config = load_config()
-    config["public_api_key"] = api_key
-    save_config(config)
-    return api_key
 
 
 def prepare_album(
@@ -1510,43 +1454,31 @@ def prepare_album(
     progress: Callable[[int, int, str], None] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> AlbumData:
-    album_ref, canonical_url, initial_page = resolve_album_ref(album_url)
+    album_ref, canonical_url, initial_page = resolve_album_ref(album_url, cancel_event=cancel_event)
     if log:
         log(tr("parse_url", url=canonical_url))
 
-    if album_ref is None:
-        return fetch_html_album(canonical_url, initial_page, APP_NAME, log=log, cancel_event=cancel_event)
+    if album_ref and api_key and not urllib.parse.urlsplit(canonical_url).path.startswith("/gp/"):
+        try:
+            user_id = resolve_user_id(api_key, album_ref.user_token)
+            album_title, expected_count, cover_url = fetch_album_info(api_key, album_ref.photoset_id, user_id)
+            photos = fetch_album_photos(api_key, album_ref.photoset_id, user_id, progress=log, cancel_event=cancel_event)
+            return AlbumData(
+                title=album_title,
+                canonical_url=canonical_url,
+                photos=tuple(photos),
+                resolution_options=build_resolution_options(photos),
+                api_key=api_key,
+                expected_count=expected_count or len(photos),
+                cover_url=cover_url,
+            )
+        except InvalidAPIKey:
+            if log:
+                log(tr("web_retry_key"))
 
-    provided_api_key = bool(api_key)
-    api_key = api_key or load_public_api_key(log)
-    try:
-        user_id = resolve_user_id(api_key, album_ref.user_token)
-    except FlickrAPIError as exc:
-        if provided_api_key or "Invalid API Key" not in str(exc):
-            raise
-        config = load_config()
-        config.pop("public_api_key", None)
-        save_config(config)
-        api_key = load_public_api_key(log)
-        user_id = resolve_user_id(api_key, album_ref.user_token)
-
-    try:
-        album_title, expected_count, cover_url = fetch_album_info(api_key, album_ref.photoset_id, user_id)
-        photos = fetch_album_photos(api_key, album_ref.photoset_id, user_id, progress=log, cancel_event=cancel_event)
-        return AlbumData(
-            title=album_title,
-            canonical_url=f"https://www.flickr.com/photos/{album_ref.user_token}/albums/{album_ref.photoset_id}/",
-            photos=tuple(photos),
-            resolution_options=build_resolution_options(photos),
-            api_key=api_key,
-            expected_count=expected_count or len(photos),
-            html_only=False,
-            cover_url=cover_url,
-        )
-    except FlickrAPIError:
-        if initial_page is None:
-            _, initial_page, _ = read_url(canonical_url)
-        return fetch_html_album(canonical_url, initial_page, album_ref.photoset_id, log=log, cancel_event=cancel_event)
+    album_id = album_ref.photoset_id if album_ref else None
+    return fetch_html_album(canonical_url, initial_page, album_id or APP_NAME, log=log,
+                            cancel_event=cancel_event, album_id=album_id)
 
 
 def download_album_to_folder(
@@ -1712,14 +1644,29 @@ def download_prepared_album_to_folder(
             item_log = (lambda message: log(f"{filename}: {message}")) if log else None
             if log:
                 log(tr("start_file", filename=filename, label=selected.label or selected.longest_edge))
+            source = selected.source
+            if selected.download_page:
+                if Image is None:
+                    raise FlickrAPIError(tr("web_image_dependency"))
+                page_url, page, _ = read_url(selected.download_page, cancel_event=cancel_event, send_cookies=False)
+                size_key = selected.download_page.rstrip("/").rsplit("/", 1)[-1]
+                source = public_download_link(page, page_url, photo.photo_id, size_key)
+                if not source:
+                    raise FlickrAPIError(tr("web_size_unavailable", label=selected.label))
             content_type = download_to_file(
-                selected.source,
+                source,
                 temp_file,
                 cancel_event=cancel_event,
                 pause_event=pause_event,
                 log=item_log,
                 min_interval=current_download_interval(),
             )
+            if selected.download_page:
+                with Image.open(temp_file) as image:
+                    # Flickr reports display dimensions; EXIF may rotate the stored image.
+                    if sorted(image.size) != sorted((selected.width, selected.height)):
+                        raise FlickrAPIError(tr("web_size_mismatch", width=selected.width, height=selected.height))
+                    image.verify()
             final_ext = selected.preferred_extension or extension_from_url(selected.source, content_type)
             if Path(filename).suffix.lower() != final_ext.lower():
                 filename = str(Path(filename).with_suffix(final_ext))
