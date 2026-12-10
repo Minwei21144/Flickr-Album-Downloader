@@ -18,4 +18,8 @@ Flickr Album Downloader's own source code is licensed under the MIT License. The
 
 No copied third-party source-code snippets are intentionally included in this repository. The project code was written for this application and uses third-party packages through their normal package APIs.
 
+## Download Website
+
+The download page uses [Lucide icons](https://lucide.dev/). The distributed SVGs are covered by the [Lucide ISC and Feather MIT notices](site/lucide-LICENSE.txt), also included in the published site's assets. These website icons are not bundled into the desktop application.
+
 This notice is informational and is not legal advice. Before distributing binaries commercially or at scale, review the licenses of the exact dependencies bundled in that release.

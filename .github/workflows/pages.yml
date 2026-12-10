@@ -1,0 +1,68 @@
+name: Deploy download page
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "tools/build_pages.py"
+      - "tests/test_pages.py"
+      - "app_metadata.py"
+      - "assets/icon.png"
+      - "docs/images/app-screenshot.png"
+      - ".github/workflows/pages.yml"
+  # The release is created with GITHUB_TOKEN, so a release event is not reliable.
+  workflow_run:
+    workflows: ["Build desktop apps"]
+    types: [completed]
+
+permissions: {}
+concurrency:
+  group: download-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: pages
+        uses: actions/configure-pages@v5
+      - name: Test the download site builder
+        run: python3 -m unittest discover -s tests -p test_pages.py
+      - name: Read the latest published release and build both languages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
+          GOOGLE_SITE_VERIFICATION: ${{ vars.GOOGLE_SITE_VERIFICATION }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/release.json"
+          python3 tools/build_pages.py --release "$RUNNER_TEMP/release.json" --base-url "$PAGES_BASE_URL"
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: build/pages
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

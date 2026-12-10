@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="$lang">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>$page_title</title>
+  <meta name="description" content="$description">
+  <link rel="canonical" href="$canonical">
+  <link rel="alternate" hreflang="en" href="$english_url">
+  <link rel="alternate" hreflang="zh-Hant" href="$chinese_url">
+  <link rel="alternate" hreflang="x-default" href="$english_url">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="$page_title">
+  <meta property="og:description" content="$description">
+  <meta property="og:url" content="$canonical">
+  <meta property="og:image" content="${english_url}assets/app-screenshot.png">
+  <meta property="og:image:alt" content="$screenshot_alt">
+  <meta name="twitter:card" content="summary_large_image">
+  $verification
+  <link rel="icon" href="${root}assets/app-icon.png" type="image/png">
+  <link rel="stylesheet" href="${root}assets/site.css">
+</head>
+<body>
+  <a class="skip" href="#main">$skip</a>
+  <header class="masthead">
+    <div class="wrap header-inner">
+      <a class="brand" href="$local_home"><img src="${root}assets/app-icon.png" width="34" height="34" alt=""><span>Minwei21144 <span class="slash">/</span> $downloads</span></a>
+      <nav aria-label="$navigation">
+        <a class="source-link" href="$repo"><svg aria-hidden="true"><use href="${root}assets/icons.svg#code"/></svg>GitHub</a>
+        <span class="language-switch">$language_links</span>
+      </nav>
+    </div>
+  </header>
+  <main id="main">
+    <section class="wrap overview" aria-labelledby="name">
+      <div class="release-line"><a href="$release_url">$tag</a><span class="rule"></span><span>$desktop_app</span></div>
+      <h1 id="name">$heading</h1>
+      <p class="lead">$intro</p>
+    </section>
+    <section id="downloads" class="wrap downloads" aria-labelledby="download-heading">
+      <div class="section-line"><h2 id="download-heading">$download_heading</h2><a href="$release_url">$release_notes</a></div>
+      <div class="platforms">$platforms</div>
+      <a class="notes-link" href="#installation">$installation</a>
+    </section>
+    <section id="preview" class="preview" aria-labelledby="preview-heading">
+      <div class="wrap">
+        <div class="section-line"><h2 id="preview-heading">$preview_heading</h2>
+          <a class="icon-link" href="${root}assets/app-screenshot.png"><svg aria-hidden="true"><use href="${root}assets/icons.svg#expand"/></svg>$full_size</a>
+        </div>
+        <figure>
+          <img class="screenshot" src="${root}assets/app-screenshot.png" alt="$screenshot_alt" width="821" height="719">
+          <figcaption>$caption</figcaption>
+        </figure>
+      </div>
+    </section>
+    <section id="installation" class="wrap installation" aria-labelledby="install-heading">
+      <h2 id="install-heading">$installation</h2>
+      <dl>
+        <dt>Windows</dt><dd>$windows_install</dd>
+        <dt>macOS</dt><dd>$mac_install $mac_guide</dd>
+        <dt>Linux</dt><dd>$linux_install</dd>
+      </dl>
+      <p class="permission">$permission</p>
+    </section>
+  </main>
+  <footer><div class="wrap footer-inner">
+    <span>Flickr Album Downloader <span class="slash">/</span> <a href="$repo">Minwei21144</a></span>
+    <div><a href="$repo/blob/main/LICENSE">$license</a><a href="$repo/issues">$issues</a></div>
+  </div></footer>
+</body>
+</html>

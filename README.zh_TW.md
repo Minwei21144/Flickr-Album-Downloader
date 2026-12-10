@@ -1,22 +1,20 @@
 # Flickr 相簿下載器
 
-[English README](README.md)
+[English README](README.md) · **[下載 Windows、macOS 或 Linux 版](https://minwei21144.github.io/Flickr-Album-Downloader/zh-tw/)**
 
 ![Flickr 相簿下載器畫面截圖](docs/images/app-screenshot.png)
 
-Flickr 相簿下載器是一個簡單的桌面工具，用來把 Flickr 相簿儲存到本機資料夾。它支援公開相簿、Flickr 分享短連結、guest pass 連結，以及你已經能在登入瀏覽器中查看的私人相簿。
+Flickr 相簿下載器會把整本相簿存到本機資料夾，並使用 Flickr 上的相片標題作為檔名。公開相簿只要開放下載，就不必申請 API Key。也支援分享短網址、guest pass，以及你在瀏覽器登入後有權查看的私人相簿。
 
 目前版本：`1.1.3`
 
 ## 下載
 
-請從 [Releases 頁面](https://github.com/Minwei21144/Flickr-Album-Downloader/releases) 下載已打包好的程式。
+到[官方繁體中文下載頁](https://minwei21144.github.io/Flickr-Album-Downloader/zh-tw/)選擇作業系統。所有檔案都直接來自 [GitHub Releases](https://github.com/Minwei21144/Flickr-Album-Downloader/releases/latest)，不必另外安裝 Python。
 
-Release 檔案：
-
-- Windows：`FlickrAlbumDownloader-1.1.3-windows-x64.exe`、`windows-x86.exe`、`windows-arm64.exe`
-- macOS 未簽章 app ZIP：`FlickrAlbumDownloader-1.1.3-macos-arm64.app.zip`、`macos-x64.app.zip`
-- Linux AppImage：`FlickrAlbumDownloader-1.1.3-linux-x64.AppImage`、`linux-arm64.AppImage`
+- Windows：x64、ARM64 或 x86（32 位元）執行檔。
+- macOS：Apple 晶片或 Intel 版應用程式。
+- Linux：x64 或 ARM64 AppImage。
 
 macOS 版本在未設定 Apple Developer ID 公證資訊時會是未簽章版本。請參考 [未簽章 macOS 安裝說明](docs/macos-unsigned-install.zh_TW.md)。
 
